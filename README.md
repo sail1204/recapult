@@ -37,6 +37,16 @@ flowchart LR
 
 The SwiftUI app talks to one `AssistantService` interface. Behind it, `LocalAIService` runs a Python process that loads the model with MLX and exchanges JSON lines with the app, and `CloudAIService` streams from the Anthropic or OpenAI API. More detail is in [architecture.html](architecture.html) (download it and open it in a browser).
 
+## Technologies
+
+| Purpose | Used |
+|---|---|
+| Language and interface | Swift 6.2, SwiftUI (macOS 14+) |
+| Speech to text | Whisper, through WhisperKit |
+| Local assistant | Qwen3 4B (4-bit), run with MLX in Python |
+| Cloud assistants (optional) | Claude Haiku 5.5, GPT-4o mini |
+| Storage | Markdown files; API keys in the macOS Keychain |
+
 ## Choices and trade-offs
 
 | Choice | Why | Cost |
