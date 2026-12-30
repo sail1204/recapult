@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Recapult — Architecture</title>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    background: #0f1117;
+    color: #e2e8f0;
+    min-height: 100vh;
+    padding: 32px;
+  }
+  h1 {
+    font-size: 22px;
+    font-weight: 700;
+    color: #f8fafc;
+    margin-bottom: 4px;
+    letter-spacing: -0.3px;
+  }
+  .subtitle {
+    font-size: 13px;
+    color: #64748b;
+    margin-bottom: 36px;
+  }
+  .diagram-wrap {
+    background: #161b27;
+    border: 1px solid #1e2a3a;
+    border-radius: 16px;
+    padding: 32px;
+    margin-bottom: 36px;
+    overflow-x: auto;
+  }
+  .diagram-wrap h2 {
+    font-size: 13px;
+    font-weight: 600;
+    color: #94a3b8;
+    text-transform: uppercase;
+    letter-spacing: 0.8px;
+    margin-bottom: 24px;
+  }
+  .mermaid { display: flex; justify-content: center; }
+</style>
+</head>
+<body>
+
+<h1>Recapult — Architecture</h1>
+<p class="subtitle">macOS meeting transcription + AI summarization app</p>
+
+<!-- ── 1. System Overview ─────────────────────────────────────── -->
+<div class="diagram-wrap">
+<h2>System Overview</h2>
+<div class="mermaid">
+graph TD
+    User(["👤 User"])
+
+    subgraph APP["Recapult.app  (macOS 14+, Swift 6.2)"]
+        direction TB
+
+        subgraph ENTRY["Entry"]
+            RecapultApp["RecapultApp\n@main SwiftUI"]
+        end
+
+        subgraph COORD["Coordinator"]
+            AppModel["AppModel\n@Observable @MainActor\nselectedAssistantModelID\nassistantDownload\nactiveAssistantService\nisInstalled()"]
+        end
+
+        subgraph VIEWS["Views"]
+            OV["OnboardingView\nOnboarding flow\nRecording list\nTranscript editor\nSummary tab\nAsk Alex tab"]
+            SV["SettingsView\nModel selection\nAPI key entry\nDownload progress"]
+        end
+
+        subgraph SVC["Services  @Observable @MainActor"]
+            TS["TranscriptionService\nAVAudioEngine tap\nWhisperKit streaming\nMM:SS timestamps\nMeetingAudioCapture"]
+            AS["AssistantService\nabstract base\nstate: idle / starting\ngenerating / error\nanalyze() / ask()"]
+            LAS["LocalAIService\nSpawns qwen_server\nstdin/stdout JSON\nKV-cache for chat\nterminationHandler"]
+            CAS["CloudAIService\nSSE streaming\nAnthropic messages API\nOpenAI chat completions"]
+            LMDS["LocalModelDownloadService\nHuggingFace tree API\nURLSession downloads\nprogress 0.0 to 1.0"]
+        end
+
+        subgraph MDL["Models / Data"]
+            MO["ModelOption\nlocal or cloud kind\nfamily: whisper/qwen/claude/gpt\ndownload and disk sizes"]
+            MC["ModelCatalog\ntranscriptionOptions\nassistantOptions\ndefaultFor(machine)"]
+            RI["RecordingItem\ntitle / date / duration\npreview transcript\nsummary\nsave() / load()"]
+            MP["MachineProfile\nmemoryGB / freeDiskGB\nchip suitability"]
+        end
+    end
+
+    subgraph EXT["External"]
+        WK["WhisperKit\nSwift package"]
+        QW["qwen_server\nPyInstaller binary\nmlx-lm + mlx"]
+        HF["HuggingFace\nmlx-community/Qwen3-4B-4bit"]
+        OA["OpenAI API"]
+        AN["Anthropic API"]
+        UD["UserDefaults\nselectedModelID\napiKey.* (old builds only)"]
+        DISK["Application Support\nRecapult/Models/\nDocuments/Recapult/ (recordings)\nKeychain (API keys)"]
+    end
+
+    User -- "mic / system audio" --> TS
+    User -- "taps / types" --> OV
+    User -- "settings" --> SV
+
+    RecapultApp --> AppModel
+    RecapultApp --> OV
+    RecapultApp --> SV
+
+    AppModel --> TS
+    AppModel --> LAS
+    AppModel --> CAS
+    AppModel --> LMDS
+    AppModel --> MO
+    AppModel --> MC
+    AppModel --> MP
+    AppModel --> UD
+
+    OV --> AppModel
+    SV --> AppModel
+    OV --> RI
+
+    LAS -.->|extends| AS
+    CAS -.->|extends| AS
+
+    TS --> WK
+    LAS --> QW
+    CAS --> OA
+    CAS --> AN
+    LMDS --> HF
+
+    WK --> DISK
+    QW --> DISK
+    LMDS --> DISK
+    RI --> DISK
+</div>
+</div>
+
+<!-- ── 2. Recording + Transcription Flow ─────────────────────── -->
+<div class="diagram-wrap">
+<h2>Recording &amp; Transcription Flow</h2>
+<div class="mermaid">
+sequenceDiagram
+    actor User
+    participant OV as OnboardingView
+    participant TS as TranscriptionService
+    participant WK as WhisperKit
+    participant D as Disk
+
+    User->>OV: tap Transcribe Now
+    OV->>TS: startRecording()
+    TS->>WK: load Whisper model
+    WK-->>TS: model ready
+
+    TS->>TS: AVAudioEngine tap feeds AudioSampleBuffer
+
+    loop every ~5 s of audio
+        TS->>WK: transcribe(samples)
+        WK-->>TS: TranscriptionSegment list with .start Float
+        TS->>TS: formatWithTimestamps() adds MM:SS prefix
+        TS-->>OV: transcript updated
+    end
+
+    User->>OV: tap Stop
+    OV->>TS: stopRecording()
+    TS->>WK: final transcription pass
+    WK-->>TS: final segments
+    TS-->>OV: full transcript
+    OV->>D: RecordingItem.save()
+</div>
+</div>
+
+<!-- ── 3. AI Summary — Local ──────────────────────────────────── -->
+<div class="diagram-wrap">
+<h2>AI Summary Flow — Qwen3 Local</h2>
+<div class="mermaid">
+sequenceDiagram
+    actor User
+    participant OV as OnboardingView
+    participant LAS as LocalAIService
+    participant PY as qwen_server binary
+    participant MLX as mlx-lm
+
+    User->>OV: switch to Summary tab
+    OV->>OV: triggerSummary() guards same transcript
+    OV->>LAS: analyzeStreaming(transcript, onToken)
+
+    alt server not running
+        LAS->>PY: Process.run via MacOS/qwen_server wrapper
+        PY->>MLX: load Qwen3-4B-4bit safetensors
+        MLX-->>PY: model ready
+        PY-->>LAS: stderr READY
+        LAS->>LAS: state idle
+    end
+
+    LAS->>PY: stdin JSON messages max_tokens 2000 stream true
+    LAS->>LAS: state generating
+
+    loop streaming tokens
+        PY->>MLX: stream_generate without KV cache
+        MLX-->>PY: response chunks
+        PY-->>LAS: stdout partial chunk
+        LAS->>OV: onToken(chunk)
+        OV->>OV: recording.summary += token
+    end
+
+    PY-->>LAS: stdout text full_summary
+    LAS->>LAS: pendingContinuation.resume, state idle
+    OV->>OV: extract title line, trim summary body
+    OV->>OV: recording.title = extracted title
+    OV->>D: recording.save()
+
+    Note over LAS,PY: On crash, terminationHandler sets state error<br/>summaryErrors dict stores message<br/>Retry button appears in UI
+</div>
+</div>
+
+<!-- ── 4. AI Summary — Cloud ──────────────────────────────────── -->
+<div class="diagram-wrap">
+<h2>AI Summary Flow — Cloud</h2>
+<div class="mermaid">
+sequenceDiagram
+    actor User
+    participant OV as OnboardingView
+    participant CAS as CloudAIService
+    participant API as OpenAI or Anthropic API
+
+    User->>OV: switch to Summary tab
+    OV->>CAS: analyzeStreaming(transcript, onToken)
+    CAS->>CAS: state generating
+    CAS->>API: POST messages with stream true, max_tokens 2000
+    API-->>CAS: SSE stream delta text chunks
+
+    loop SSE lines
+        CAS->>OV: onToken(chunk)
+        OV->>OV: recording.summary += token
+    end
+
+    API-->>CAS: DONE
+    CAS->>CAS: state idle
+    OV->>OV: extract title, save recording
+</div>
+</div>
+
+<!-- ── 5. Model Download ───────────────────────────────────────── -->
+<div class="diagram-wrap">
+<h2>Qwen3 Model Download Flow</h2>
+<div class="mermaid">
+sequenceDiagram
+    actor User
+    participant SV as SettingsView
+    participant AM as AppModel
+    participant DL as LocalModelDownloadService
+    participant HF as HuggingFace API
+    participant D as Application Support
+
+    User->>SV: tap Download on Qwen3 row
+    SV->>AM: downloadLocalModel(model)
+    AM->>AM: selectAssistantModel, create download service
+    AM->>DL: start()
+
+    DL->>D: check for .safetensors files
+    alt not installed
+        DL->>HF: GET api/models/repo/tree/main?recursive=true
+        HF-->>DL: file list with sizes
+        DL->>DL: state downloading, totalBytes = sum of sizes
+
+        loop each file
+            DL->>HF: GET resolve/main/path
+            HF-->>DL: file bytes via LFS redirect
+            DL->>D: move temp file to destination
+            DL->>DL: progress += fileSize / totalBytes
+            DL-->>SV: progress ring updates live
+        end
+    end
+
+    DL->>DL: state complete
+    AM->>AM: apiKeyChangeToken incremented, downloadingModelID nil
+    SV->>SV: row shows Installed
+</div>
+</div>
+
+<!-- ── 6. Build Pipeline ───────────────────────────────────────── -->
+<div class="diagram-wrap">
+<h2>Build Pipeline &amp; Bundle Layout</h2>
+<div class="mermaid">
+graph LR
+    subgraph PIPE["script/build_and_run.sh"]
+        direction TB
+        B1["swift build"] --> B2["copy binary"]
+        B2 --> B3["sips + iconutil\nAppIcon.icns"]
+        B3 --> B4["write Info.plist\nand PkgInfo"]
+        B4 --> B5["copy Python scripts\nqwen_server.py"]
+        B5 --> B6["copy PyInstaller dist\nfrom /tmp/dist/qwen_server/"]
+        B6 --> B7["write shell wrapper\nMacOS/qwen_server"]
+        B7 --> B8["codesign --deep --sign -"]
+        B8 --> B9["open .app\nor hdiutil DMG"]
+    end
+
+    subgraph BUNDLE["Recapult.app / Contents /"]
+        direction TB
+        M["MacOS /\n  Recapult  Swift binary\n  qwen_server  shell wrapper"]
+        R["Resources /\n  AppIcon.icns\n  scripts / qwen_server.py\n  qwen_server_dist /\n    qwen_server  binary\n    _internal / mlx_lm / mlx /"]
+        P["Info.plist\nPkgInfo"]
+    end
+
+    PIPE --> BUNDLE
+    BUNDLE --> DMG["Recapult-YYYYMMDD.dmg\nhdiutil UDZO ~250 MB"]
+</div>
+</div>
+
+<!-- ── 7. AssistantService State Machine ──────────────────────── -->
+<div class="diagram-wrap">
+<h2>AssistantService State Machine</h2>
+<div class="mermaid">
+stateDiagram-v2
+    [*] --> unavailable : init, no model or no API key
+    unavailable --> idle : model installed or API key saved
+    idle --> starting : startServer called, local only
+    starting --> idle : stderr READY received
+    starting --> error : stderr ERROR or 180s timeout
+    idle --> generating : sendRequest or sendAsk
+    generating --> idle : text response received
+    generating --> error : process crash via terminationHandler
+    generating --> error : stdout error message received
+    error --> starting : Retry, restarts server
+    error --> idle : cloud path, no server needed
+</div>
+</div>
+
+<script>
+  mermaid.initialize({
+    startOnLoad: true,
+    securityLevel: "loose",
+    theme: "dark",
+    themeVariables: {
+      primaryColor: "#1e3a5f",
+      primaryTextColor: "#e2e8f0",
+      primaryBorderColor: "#3b82f6",
+      lineColor: "#475569",
+      secondaryColor: "#1e293b",
+      tertiaryColor: "#0f172a",
+      edgeLabelBackground: "#1e293b"
+    }
+  });
+</script>
+</body>
+</html>
