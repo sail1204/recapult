@@ -35,11 +35,5 @@ let package = Package(
             name: "OnboardingSnapshot",
             dependencies: ["RecapultUI"]
         ),
-        .executableTarget(
-            name: "DownloadModels",
-            dependencies: [
-                .product(name: "WhisperKit", package: "WhisperKit"),
-            ]
-        ),
     ]
 )

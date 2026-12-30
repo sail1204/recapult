@@ -80,7 +80,6 @@ printf 'APPL????' >"$PKGINFO"
 # Bundle Python inference scripts for local `swift run` dev fallback
 mkdir -p "$APP_RESOURCES/scripts"
 cp "$ROOT_DIR/scripts/qwen_server.py"  "$APP_RESOURCES/scripts/"
-cp "$ROOT_DIR/scripts/gemma_server.py" "$APP_RESOURCES/scripts/"
 
 # Bundle frozen qwen_server binary if available (production — no Python needed).
 # Place it under Resources/ so codesign doesn't try to sign every .py/.dist-info file.

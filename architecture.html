@@ -73,7 +73,7 @@ graph TD
         end
 
         subgraph SVC["Services  @Observable @MainActor"]
-            TS["TranscriptionService\nAVAudioEngine tap\nWhisperKit streaming\nMM:SS timestamps\nMeetingAudioCapture"]
+            TS["TranscriptionService\nAVAudioEngine tap\nWhisperKit streaming\nMM:SS timestamps\nMeetingAudioCapture (not connected)"]
             AS["AssistantService\nabstract base\nstate: idle / starting\ngenerating / error\nanalyze() / ask()"]
             LAS["LocalAIService\nSpawns qwen_server\nstdin/stdout JSON\nKV-cache for chat\nterminationHandler"]
             CAS["CloudAIService\nSSE streaming\nAnthropic messages API\nOpenAI chat completions"]
@@ -98,7 +98,7 @@ graph TD
         DISK["Application Support\nRecapult/Models/\nDocuments/Recapult/ (recordings)\nKeychain (API keys)"]
     end
 
-    User -- "mic / system audio" --> TS
+    User -- "microphone" --> TS
     User -- "taps / types" --> OV
     User -- "settings" --> SV
 
